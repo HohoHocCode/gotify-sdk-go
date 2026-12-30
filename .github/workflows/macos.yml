@@ -1,0 +1,27 @@
+name: macOS run
+run-name: macOS run ${{ inputs.caller }}
+
+# Started by macos-gate.yml, which waits for it and tries again when GitHub has no
+# macOS runner. Start that one by hand, not this, so a missing runner doesn't fail a run.
+on:
+  workflow_dispatch:
+    inputs:
+      caller:
+        description: Set by macos-gate.yml
+        required: false
+        default: manual
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: macos-15-intel
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: stable
+      - run: go vet ./...
+      - run: go test -race -count=1 ./...

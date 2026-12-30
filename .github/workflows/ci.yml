@@ -1,0 +1,78 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: stable
+      - name: govulncheck
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 -test ./...
+      - name: staticcheck
+        run: go run honnef.co/go/tools/cmd/staticcheck@2026.2.2 ./...
+
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        go: ['1.22', 'stable']
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: ${{ matrix.go }}
+      - name: gofmt
+        if: matrix.os == 'ubuntu-latest'
+        run: test -z "$(gofmt -l .)"
+      - run: go vet ./...
+      - run: go test -race -count=1 ./...
+
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GOTIFY_URL: http://127.0.0.1:8080
+      GOTIFY_ADMIN_USER: admin
+      GOTIFY_VERSION: 3.2.0
+      GOTIFY_REQUIRED: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: stable
+      - name: Start Gotify
+        run: |
+          pass=$(openssl rand -hex 16)
+          echo "::add-mask::$pass"
+          umask 077
+          printf '%s' "$pass" > "$RUNNER_TEMP/pass"
+          printf 'GOTIFY_DEFAULTUSER_PASS=%s\n' "$pass" > "$RUNNER_TEMP/gotify.env"
+          for i in 1 2 3; do docker pull -q gotify/server:3.2.0 && break; [ "$i" = 3 ] && exit 1; sleep 15; done
+          docker run -d --name gotify -p 127.0.0.1:8080:80 --env-file "$RUNNER_TEMP/gotify.env" gotify/server:3.2.0
+          rm "$RUNNER_TEMP/gotify.env"
+          for i in $(seq 1 60); do curl -fs -o /dev/null http://127.0.0.1:8080/health && break; sleep 1; done
+          curl -fsS http://127.0.0.1:8080/version
+      - name: Integration tests
+        run: GOTIFY_ADMIN_PASS=$(cat "$RUNNER_TEMP/pass") go test -race -count=1 -run '^TestLive' -v .
+      - name: Gotify logs
+        if: failure()
+        run: docker logs gotify 2>&1 | grep -iv 'pass\|token' | tail -100
