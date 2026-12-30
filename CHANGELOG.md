@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Test plugin enable, disable, YAML configuration and display calls.
+
 ## 0.1.0
 
 First release. Written against Gotify 3.2.0.
